@@ -1,5 +1,14 @@
 # Система мониторинга продаж
 
+## Запуск в Windows
+
+[Скачать SalesMonitor.exe](https://github.com/hartid/sales_monitoring_system/releases/download/v1.0.0/SalesMonitor.exe) и открыть двойным щелчком. Нужны Windows 10/11 x64, .NET Framework 4.8, Docker Desktop в режиме Linux и интернет при первой сборке. Приложение без цифровой подписи. Git для запуска не требуется.
+
+Если портал уже отвечает на 8100, откроется существующий экземпляр. Иначе создаётся отдельный проект Docker Compose sales-monitor-desktop со своими томами. Адреса и настройки находятся в %LOCALAPPDATA%\SalesMonitor\v1. При занятом порте будет выбран следующий свободный. Закрытие браузера оставляет контейнеры запущенными. Остановить их можно через Docker Desktop.
+
+Для сборки из исходников выполните в PowerShell ./launcher/build.ps1 из корня репозитория. Сборка использует файлы проекта из Git HEAD. При сбое Grafana проверьте docker compose logs --tail=50 viewer-init grafana в каталоге проекта. Портал может работать без снимков.
+
+
 Сквозной пайплайн: **эмулятор магазинов → ingest-api → PostgreSQL / MongoDB / Kafka → streaming-service → ClickHouse → Grafana**,
 плюс **Airflow** (суточная выгрузка справочников в ClickHouse) и **Prometheus + Grafana** для технического мониторинга всей системы.
 

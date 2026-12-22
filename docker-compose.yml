@@ -247,7 +247,7 @@ services:
       postgres: {condition: service_healthy}
       clickhouse: {condition: service_healthy}
       mailpit: {condition: service_started}
-      viewer-init: {condition: service_completed_successfully}
+      viewer-init: {condition: service_started}  # Grafana can initialize independently
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${PORTAL_PORT?not set in .env}/health', timeout=3)"]
       interval: 5s

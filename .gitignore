@@ -9,3 +9,4 @@ load-result.json
 portal.xml
 reports/
 .coverage*
+launcher/dist/
