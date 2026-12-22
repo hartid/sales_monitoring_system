@@ -130,7 +130,7 @@ flowchart LR
 2. **Приём и маршрутизация** (`ingest-api`): проверка токена и прав, валидация, запись справочных данных в PostgreSQL и MongoDB, публикация событий заказов в Kafka.
 3. **Raw**: сырые события и срезы справочников в ClickHouse (`raw_sales_events`, `raw_products` и т.д.). 
 4. **Processing**
-   - *Streaming*: Python-сервис читает `sales-events`, дедуплицирует по `event_id`, обогащает справочниками (клиент, продавец, товар и себестоимость) и пишет в `fact_sales`. Если справочная запись не найдена, событие уходит в таблицу `raw_dead_letter` с причиной и учитывается в `processing_errors_total`.
+   - *Streaming*: Python-сервис читает `sales-events`, дедуплицирует по `event_id`, обогащает справочниками (клиент, продавец, товар и себестоимость) и пишет в `fact_sales`. 
    - *Batch*: Airflow DAG раз в сутки инкрементально (по `updated_at`) переносит справочники из PostgreSQL и MongoDB в измерения ClickHouse и запускает проверки качества.
 5. **Core + Marts (ClickHouse)**: звезда и агрегированные витрины.
 6. **API**: FastAPI.

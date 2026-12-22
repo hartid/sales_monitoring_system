@@ -1,0 +1,14 @@
+<clickhouse>
+    <!-- Порты берутся из .env (переменные окружения контейнера) -->
+    <http_port from_env="CH_PORT"/>
+    <tcp_port from_env="CH_NATIVE_PORT"/>
+    <!-- Встроенный экспортёр метрик ClickHouse -->
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port from_env="CH_PROMETHEUS_PORT"/>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+        <errors>true</errors>
+    </prometheus>
+</clickhouse>

@@ -1,0 +1,506 @@
+# Запуск всего проекта одной командой:   docker compose up --build
+# ВСЕ параметры берутся из файла .env (значений по умолчанию здесь нет: нет переменной - compose остановится с ошибкой).
+name: sales-monitoring
+
+x-airflow-common: &airflow-common
+  build: ./airflow
+  restart: unless-stopped
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: ${AIRFLOW_SQL_ALCHEMY_CONN?not set in .env}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY?not set in .env}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY?not set in .env}
+    AIRFLOW__WEBSERVER__WEB_SERVER_PORT: ${AIRFLOW_WEB_PORT?not set in .env}
+    AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: ${AIRFLOW_DAG_DIR_LIST_INTERVAL?not set in .env}
+    AIRFLOW__METRICS__STATSD_ON: "True"
+    AIRFLOW__METRICS__STATSD_HOST: ${AIRFLOW_STATSD_HOST?not set in .env}
+    AIRFLOW__METRICS__STATSD_PORT: ${AIRFLOW_STATSD_PORT?not set in .env}
+    AIRFLOW__METRICS__STATSD_PREFIX: ${AIRFLOW_STATSD_PREFIX?not set in .env}
+    PG_DSN: ${PG_DSN?not set in .env}
+    MONGO_URI: ${MONGO_URI?not set in .env}
+    MONGO_DB: ${MONGO_DB?not set in .env}
+    CH_HOST: ${CH_HOST?not set in .env}
+    CH_PORT: ${CH_PORT?not set in .env}
+    CH_USER: ${CH_USER?not set in .env}
+    CH_PASSWORD: ${CH_PASSWORD?not set in .env}
+    CH_DB: ${CH_DB?not set in .env}
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+  depends_on: &airflow-deps
+    airflow-db: {condition: service_healthy}
+    postgres: {condition: service_healthy}
+    mongo: {condition: service_healthy}
+    clickhouse: {condition: service_healthy}
+    statsd-exporter: {condition: service_started}
+
+x-smtp-env: &smtp-env
+  SMTP_HOST: ${SMTP_HOST?not set in .env}
+  SMTP_PORT: ${SMTP_PORT?not set in .env}
+  SMTP_SECURITY: ${SMTP_SECURITY?not set in .env}
+  SMTP_USER: ${SMTP_USER?not set in .env}
+  SMTP_PASSWORD: ${SMTP_PASSWORD?not set in .env}
+  SMTP_FROM: ${SMTP_FROM?not set in .env}
+  TIMEZONE: ${TIMEZONE?not set in .env}
+
+services:
+  # ------------------------------------------------------------------ хранилища
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: ["postgres", "-p", "${POSTGRES_PORT?not set in .env}"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER?not set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD?not set in .env}
+      POSTGRES_DB: ${POSTGRES_DB?not set in .env}
+      PGPORT: ${POSTGRES_PORT?not set in .env}
+      TOKEN_TEMPLATE: ${TOKEN_TEMPLATE?not set in .env}   # для postgres/init/02_dev_tokens.sh
+      SHOPS_COUNT: ${SHOPS_COUNT?not set in .env}
+    ports: ["${POSTGRES_PUBLISH_PORT?not set in .env}:${POSTGRES_PORT?not set in .env}"]
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER?not set in .env} -d ${POSTGRES_DB?not set in .env} -p ${POSTGRES_PORT?not set in .env}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--port", "${MONGO_PORT?not set in .env}", "--bind_ip_all"]
+    ports: ["${MONGO_PUBLISH_PORT?not set in .env}:${MONGO_PORT?not set in .env}"]
+    volumes: [mongo-data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--port", "${MONGO_PORT?not set in .env}", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.8.1
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:${KAFKA_PORT?not set in .env},CONTROLLER://:${KAFKA_CONTROLLER_PORT?not set in .env}
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://${KAFKA_HOST?not set in .env}:${KAFKA_PORT?not set in .env}
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@${KAFKA_HOST?not set in .env}:${KAFKA_CONTROLLER_PORT?not set in .env}
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:${KAFKA_PORT?not set in .env} --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  kafka-init:
+    image: apache/kafka:3.8.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server ${KAFKA_BOOTSTRAP?not set in .env} --create --if-not-exists --topic ${TOPIC_EVENTS?not set in .env} --partitions ${TOPIC_EVENTS_PARTITIONS?not set in .env} --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server ${KAFKA_BOOTSTRAP?not set in .env} --create --if-not-exists --topic ${TOPIC_RETRY?not set in .env} --partitions ${TOPIC_RETRY_PARTITIONS?not set in .env} --replication-factor 1
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.3
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ${CH_DB?not set in .env}
+      CLICKHOUSE_USER: ${CH_USER?not set in .env}
+      CLICKHOUSE_PASSWORD: ${CH_PASSWORD?not set in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+      CH_PORT: ${CH_PORT?not set in .env}                       # читаются из config.d/server-config.xml (from_env)
+      CH_NATIVE_PORT: ${CH_NATIVE_PORT?not set in .env}
+      CH_PROMETHEUS_PORT: ${CH_PROMETHEUS_PORT?not set in .env}
+    ports: ["${CH_PUBLISH_HTTP_PORT?not set in .env}:${CH_PORT?not set in .env}", "${CH_PUBLISH_NATIVE_PORT?not set in .env}:${CH_NATIVE_PORT?not set in .env}"]
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    volumes:
+      - ch-data:/var/lib/clickhouse
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - ./clickhouse/config/server-config.xml:/etc/clickhouse-server/config.d/server-config.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:${CH_PORT?not set in .env}/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # ------------------------------------------------------------ приложения
+  ingest-api:
+    build: ./ingest_api
+    restart: unless-stopped
+    environment:
+      PG_DSN: ${PG_DSN?not set in .env}
+      MONGO_URI: ${MONGO_URI?not set in .env}
+      MONGO_DB: ${MONGO_DB?not set in .env}
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP?not set in .env}
+      TOPIC_EVENTS: ${TOPIC_EVENTS?not set in .env}
+      INGEST_PORT: ${INGEST_PORT?not set in .env}
+    ports: ["${INGEST_PUBLISH_PORT?not set in .env}:${INGEST_PORT?not set in .env}"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${INGEST_PORT?not set in .env}/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  shop-emulator:
+    build: ./shop_emulator
+    restart: unless-stopped
+    environment:
+      INGEST_URL: ${INGEST_URL?not set in .env}
+      TOKEN_TEMPLATE: ${TOKEN_TEMPLATE?not set in .env}
+      SHOPS_COUNT: ${SHOPS_COUNT?not set in .env}
+      BACKFILL_DAYS: ${BACKFILL_DAYS?not set in .env}
+      BACKFILL_STEP_SEC: ${BACKFILL_STEP_SEC?not set in .env}
+      BACKFILL_BATCH: ${BACKFILL_BATCH?not set in .env}
+      MASTER_INTERVAL_SEC: ${MASTER_INTERVAL_SEC?not set in .env}
+      EVENTS_INTERVAL_SEC: ${EVENTS_INTERVAL_SEC?not set in .env}
+      CLIENTS_PER_SHOP: ${CLIENTS_PER_SHOP?not set in .env}
+      SELLERS_PER_SHOP: ${SELLERS_PER_SHOP?not set in .env}
+      PRODUCTS_PER_SHOP: ${PRODUCTS_PER_SHOP?not set in .env}
+      ORDERS_PER_MINUTE: ${ORDERS_PER_MINUTE?not set in .env}
+      MASTER_CHANGE_SHARE: ${MASTER_CHANGE_SHARE?not set in .env}
+      PAID_RATE: ${PAID_RATE?not set in .env}
+      CANCEL_RATE: ${CANCEL_RATE?not set in .env}
+      RETURN_RATE: ${RETURN_RATE?not set in .env}
+      DUPLICATE_RATE: ${DUPLICATE_RATE?not set in .env}
+      LATE_RATE: ${LATE_RATE?not set in .env}
+      INVALID_RATE: ${INVALID_RATE?not set in .env}
+      METRICS_PORT: ${EMULATOR_METRICS_PORT?not set in .env}
+    depends_on:
+      ingest-api: {condition: service_healthy}
+
+  streaming-service:
+    build: ./streaming_service
+    restart: unless-stopped
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP?not set in .env}
+      TOPIC_EVENTS: ${TOPIC_EVENTS?not set in .env}
+      TOPIC_RETRY: ${TOPIC_RETRY?not set in .env}
+      GROUP_ID: ${STREAMING_GROUP_ID?not set in .env}
+      CH_HOST: ${CH_HOST?not set in .env}
+      CH_PORT: ${CH_PORT?not set in .env}
+      CH_USER: ${CH_USER?not set in .env}
+      CH_PASSWORD: ${CH_PASSWORD?not set in .env}
+      CH_DB: ${CH_DB?not set in .env}
+      BATCH_SIZE: ${STREAMING_BATCH_SIZE?not set in .env}
+      POLL_TIMEOUT_SEC: ${STREAMING_POLL_TIMEOUT_SEC?not set in .env}
+      RETRY_DELAY_SEC: ${STREAMING_RETRY_DELAY_SEC?not set in .env}
+      RETRY_MAX_AGE_HOURS: ${STREAMING_RETRY_MAX_AGE_HOURS?not set in .env}
+      DIM_CACHE_TTL_SEC: ${STREAMING_DIM_CACHE_TTL_SEC?not set in .env}
+      LAG_PROBE_INTERVAL_SEC: ${STREAMING_LAG_PROBE_INTERVAL_SEC?not set in .env}
+      METRICS_PORT: ${STREAMING_METRICS_PORT?not set in .env}
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+      clickhouse: {condition: service_healthy}
+
+  portal-api:                # регистрация, JWT, роли, заявки пользователей и магазинов, данные дашбордов
+    build: ./portal_api
+    restart: unless-stopped
+    environment:
+      <<: *smtp-env
+      PORTAL_PORT: ${PORTAL_PORT?not set in .env}
+      PG_DSN: ${PG_DSN?not set in .env}
+      CH_HOST: ${CH_HOST?not set in .env}
+      CH_PORT: ${CH_PORT?not set in .env}
+      CH_USER: ${CH_USER?not set in .env}
+      CH_PASSWORD: ${CH_PASSWORD?not set in .env}
+      CH_DB: ${CH_DB?not set in .env}
+      JWT_SECRET: ${JWT_SECRET?not set in .env}
+      JWT_ALGORITHM: ${JWT_ALGORITHM?not set in .env}
+      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES?not set in .env}
+      JWT_REFRESH_TTL_DAYS: ${JWT_REFRESH_TTL_DAYS?not set in .env}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS?not set in .env}
+      LOGIN_LOCK_MINUTES: ${LOGIN_LOCK_MINUTES?not set in .env}
+      SHOP_ID_START: ${SHOP_ID_START?not set in .env}
+      ADMIN_NOTIFY_EMAIL: ${ADMIN_NOTIFY_EMAIL?not set in .env}
+      DEFAULT_ADMIN_EMAIL: ${DEFAULT_ADMIN_EMAIL?not set in .env}
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD?not set in .env}
+      DEFAULT_TECH_EMAIL: ${DEFAULT_TECH_EMAIL?not set in .env}
+      DEFAULT_TECH_PASSWORD: ${DEFAULT_TECH_PASSWORD?not set in .env}
+      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL?not set in .env}
+      PORTAL_CORS_ORIGINS: ${PORTAL_CORS_ORIGINS?not set in .env}
+      GRAFANA_PUBLIC_URL: ${GRAFANA_PUBLIC_URL?not set in .env}
+      INGEST_PUBLIC_URL: ${INGEST_PUBLIC_URL?not set in .env}
+    ports: ["${PORTAL_PUBLISH_PORT?not set in .env}:${PORTAL_PORT?not set in .env}"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+      mailpit: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${PORTAL_PORT?not set in .env}/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # ----------------------------------------------------------------- Airflow
+  airflow-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: ["postgres", "-p", "${AIRFLOW_DB_PORT?not set in .env}"]
+    environment:
+      POSTGRES_USER: ${AIRFLOW_DB_USER?not set in .env}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD?not set in .env}
+      POSTGRES_DB: ${AIRFLOW_DB_NAME?not set in .env}
+      PGPORT: ${AIRFLOW_DB_PORT?not set in .env}
+    volumes: [airflow-db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AIRFLOW_DB_USER?not set in .env} -d ${AIRFLOW_DB_NAME?not set in .env} -p ${AIRFLOW_DB_PORT?not set in .env}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  airflow-init:
+    <<: *airflow-common
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    environment:
+      <<: *airflow-env
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER?not set in .env}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD?not set in .env}
+      AIRFLOW_ADMIN_EMAIL: ${AIRFLOW_ADMIN_EMAIL?not set in .env}
+    command:
+      - |
+        airflow db migrate &&
+        airflow users create --username "$$AIRFLOW_ADMIN_USER" --password "$$AIRFLOW_ADMIN_PASSWORD" --firstname Admin --lastname Admin --role Admin --email "$$AIRFLOW_ADMIN_EMAIL" || true
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports: ["${AIRFLOW_PUBLISH_PORT?not set in .env}:${AIRFLOW_WEB_PORT?not set in .env}"]
+    depends_on:
+      <<: *airflow-deps
+      airflow-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:${AIRFLOW_WEB_PORT?not set in .env}/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      <<: *airflow-deps
+      airflow-init: {condition: service_completed_successfully}
+
+  # ----------------------------------------------------------------- Grafana
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      GF_SERVER_HTTP_PORT: ${GRAFANA_PORT?not set in .env}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER?not set in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD?not set in .env}
+      GF_SECURITY_ALLOW_EMBEDDING: ${GRAFANA_ALLOW_EMBEDDING?not set in .env}
+      GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/sales_overview.json
+      CH_HOST: ${CH_HOST?not set in .env}                 # подставляются в provisioning/datasources/*.yml
+      CH_NATIVE_PORT: ${CH_NATIVE_PORT?not set in .env}
+      CH_USER: ${CH_USER?not set in .env}
+      CH_PASSWORD: ${CH_PASSWORD?not set in .env}
+      CH_DB: ${CH_DB?not set in .env}
+      PROMETHEUS_HOST: ${PROMETHEUS_HOST?not set in .env}
+      PROMETHEUS_PORT: ${PROMETHEUS_PORT?not set in .env}
+    ports: ["${GRAFANA_PUBLISH_PORT?not set in .env}:${GRAFANA_PORT?not set in .env}"]
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      clickhouse: {condition: service_healthy}
+      prometheus: {condition: service_started}
+
+  # -------------------------------------------------------------- мониторинг
+  config-renderer:          # подставляет значения из .env в шаблоны конфигов Prometheus и Alertmanager
+    image: python:3.12-slim
+    restart: "no"
+    command: ["python", "/render_config.py"]
+    environment:
+      PROMETHEUS_PORT: ${PROMETHEUS_PORT?not set in .env}
+      INGEST_HOST: ${INGEST_HOST?not set in .env}
+      INGEST_PORT: ${INGEST_PORT?not set in .env}
+      STREAMING_METRICS_PORT: ${STREAMING_METRICS_PORT?not set in .env}
+      EMULATOR_METRICS_PORT: ${EMULATOR_METRICS_PORT?not set in .env}
+      PIPELINE_EXPORTER_PORT: ${PIPELINE_EXPORTER_PORT?not set in .env}
+      STATSD_EXPORTER_PORT: ${STATSD_EXPORTER_PORT?not set in .env}
+      CH_HOST: ${CH_HOST?not set in .env}
+      CH_PORT: ${CH_PORT?not set in .env}
+      CH_PROMETHEUS_PORT: ${CH_PROMETHEUS_PORT?not set in .env}
+      PG_EXPORTER_PORT: ${PG_EXPORTER_PORT?not set in .env}
+      MONGO_EXPORTER_PORT: ${MONGO_EXPORTER_PORT?not set in .env}
+      KAFKA_EXPORTER_PORT: ${KAFKA_EXPORTER_PORT?not set in .env}
+      DOCKER_EXPORTER_PORT: ${DOCKER_EXPORTER_PORT?not set in .env}
+      GRAFANA_HOST: ${GRAFANA_HOST?not set in .env}
+      GRAFANA_PORT: ${GRAFANA_PORT?not set in .env}
+      BLACKBOX_PORT: ${BLACKBOX_PORT?not set in .env}
+      AIRFLOW_WEB_PORT: ${AIRFLOW_WEB_PORT?not set in .env}
+      ALERTMANAGER_HOST: ${ALERTMANAGER_HOST?not set in .env}
+      ALERTMANAGER_PORT: ${ALERTMANAGER_PORT?not set in .env}
+      NOTIFIER_HOST: ${NOTIFIER_HOST?not set in .env}
+      NOTIFIER_PORT: ${NOTIFIER_PORT?not set in .env}
+      PORTAL_HOST: ${PORTAL_HOST?not set in .env}
+      PORTAL_PORT: ${PORTAL_PORT?not set in .env}
+      ALERT_GROUP_WAIT: ${ALERT_GROUP_WAIT?not set in .env}
+      ALERT_GROUP_INTERVAL: ${ALERT_GROUP_INTERVAL?not set in .env}
+      ALERT_REPEAT_INTERVAL: ${ALERT_REPEAT_INTERVAL?not set in .env}
+    volumes:
+      - ./monitoring/render_config.py:/render_config.py:ro
+      - ./monitoring/templates:/templates:ro
+      - rendered-config:/out
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    command:
+      - --config.file=/rendered/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION?not set in .env}
+      - --web.listen-address=:${PROMETHEUS_PORT?not set in .env}
+      - --web.enable-lifecycle
+    ports: ["${PROMETHEUS_PUBLISH_PORT?not set in .env}:${PROMETHEUS_PORT?not set in .env}"]
+    volumes:
+      - rendered-config:/rendered:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      config-renderer: {condition: service_completed_successfully}
+      ingest-api: {condition: service_started}
+      docker-exporter: {condition: service_started}
+      blackbox-exporter: {condition: service_started}
+      alertmanager: {condition: service_started}
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    command:
+      - --config.file=/rendered/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=:${ALERTMANAGER_PORT?not set in .env}
+    ports: ["${ALERTMANAGER_PUBLISH_PORT?not set in .env}:${ALERTMANAGER_PORT?not set in .env}"]
+    volumes:
+      - rendered-config:/rendered:ro
+      - alertmanager-data:/alertmanager
+    depends_on:
+      config-renderer: {condition: service_completed_successfully}
+      alert-notifier: {condition: service_healthy}
+
+  alert-notifier:           # письма об алертах: 🟥 critical / 🟨 warning / 🟩 resolved
+    build: ./monitoring/alert_notifier
+    restart: unless-stopped
+    environment:
+      <<: *smtp-env
+      NOTIFIER_PORT: ${NOTIFIER_PORT?not set in .env}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO?not set in .env}
+      ALERT_EMAIL_TITLE: ${ALERT_EMAIL_TITLE?not set in .env}
+    depends_on:
+      mailpit: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${NOTIFIER_PORT?not set in .env}/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:                  # локальная «ловушка» почты: все письма видны на http://localhost:${MAILPIT_UI_PORT?not set in .env}
+    image: axllent/mailpit:v1.21
+    restart: unless-stopped
+    environment:
+      MP_SMTP_BIND_ADDR: 0.0.0.0:${SMTP_PORT?not set in .env}
+      MP_UI_BIND_ADDR: 0.0.0.0:${MAILPIT_UI_PORT?not set in .env}
+    ports: ["${MAILPIT_UI_PORT?not set in .env}:${MAILPIT_UI_PORT?not set in .env}"]
+
+  pipeline-exporter:        # состояние DAG, свежесть fact_sales, обновление витрин, сверка источников
+    build: ./monitoring/pipeline_exporter
+    restart: unless-stopped
+    environment:
+      PORT: ${PIPELINE_EXPORTER_PORT?not set in .env}
+      AIRFLOW_DB_DSN: ${AIRFLOW_DB_DSN?not set in .env}
+      PG_DSN: ${PG_DSN?not set in .env}
+      MONGO_URI: ${MONGO_URI?not set in .env}
+      MONGO_DB: ${MONGO_DB?not set in .env}
+      CH_HOST: ${CH_HOST?not set in .env}
+      CH_PORT: ${CH_PORT?not set in .env}
+      CH_USER: ${CH_USER?not set in .env}
+      CH_PASSWORD: ${CH_PASSWORD?not set in .env}
+      CH_DB: ${CH_DB?not set in .env}
+    depends_on:
+      clickhouse: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+      airflow-db: {condition: service_healthy}
+
+  statsd-exporter:          # метрики Airflow (statsd -> Prometheus)
+    image: prom/statsd-exporter:v0.28.0
+    restart: unless-stopped
+    command:
+      - --statsd.mapping-config=/etc/statsd/mapping.yml
+      - --statsd.listen-udp=:${AIRFLOW_STATSD_PORT?not set in .env}
+      - --web.listen-address=:${STATSD_EXPORTER_PORT?not set in .env}
+    volumes: ["./monitoring/statsd/mapping.yml:/etc/statsd/mapping.yml:ro"]
+
+  docker-exporter:          # CPU, память, сеть, диск и перезапуски контейнеров (Docker API, работает в WSL)
+    build: ./monitoring/docker_exporter
+    restart: unless-stopped
+    environment:
+      PORT: ${DOCKER_EXPORTER_PORT?not set in .env}
+      DOCKER_SOCKET: ${DOCKER_SOCKET?not set in .env}
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT?not set in .env}
+    volumes:
+      - ${DOCKER_SOCKET?not set in .env}:${DOCKER_SOCKET?not set in .env}:ro
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    restart: unless-stopped
+    command: ["--web.listen-address=:${PG_EXPORTER_PORT?not set in .env}"]
+    environment:
+      DATA_SOURCE_NAME: ${PG_EXPORTER_DSN?not set in .env}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  mongodb-exporter:
+    image: percona/mongodb_exporter:0.43.1
+    restart: unless-stopped
+    command: ["--mongodb.uri=${MONGO_URI?not set in .env}", "--compatible-mode", "--collect-all", "--web.listen-address=:${MONGO_EXPORTER_PORT?not set in .env}"]
+    depends_on:
+      mongo: {condition: service_healthy}
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    restart: unless-stopped
+    command: ["--kafka.server=${KAFKA_BOOTSTRAP?not set in .env}", "--web.listen-address=:${KAFKA_EXPORTER_PORT?not set in .env}"]
+    depends_on:
+      kafka: {condition: service_healthy}
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/blackbox/blackbox.yml", "--web.listen-address=:${BLACKBOX_PORT?not set in .env}"]
+    volumes: ["./monitoring/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro"]
+
+volumes:
+  pg-data:
+  mongo-data:
+  kafka-data:
+  ch-data:
+  airflow-db-data:
+  grafana-data:
+  prometheus-data:
+  alertmanager-data:
+  rendered-config:

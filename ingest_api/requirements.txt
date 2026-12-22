@@ -1,0 +1,6 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+psycopg[binary,pool]==3.2.3
+pymongo==4.10.1
+confluent-kafka==2.6.1
+prometheus-client==0.21.1

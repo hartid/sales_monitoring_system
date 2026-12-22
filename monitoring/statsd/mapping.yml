@@ -1,0 +1,47 @@
+# Airflow (statsd) -> Prometheus. Всё, что не перечислено, экспортируется под именем airflow_* (точки -> "_").
+mappings:
+  - match: "airflow.ti.start.*.*"
+    name: airflow_ti_start_total
+    match_metric_type: counter
+    labels: {dag_id: "$1", task_id: "$2"}
+  - match: "airflow.ti.finish.*.*.*"
+    name: airflow_ti_finish_total
+    match_metric_type: counter
+    labels: {dag_id: "$1", task_id: "$2", state: "$3"}
+  - match: "airflow.dagrun.duration.*.*"
+    name: airflow_dagrun_duration_seconds
+    match_metric_type: observer
+    labels: {state: "$1", dag_id: "$2"}
+  - match: "airflow.dagrun.schedule_delay.*"
+    name: airflow_dagrun_schedule_delay_seconds
+    match_metric_type: observer
+    labels: {dag_id: "$1"}
+  - match: "airflow.dag.*.*.duration"
+    name: airflow_task_duration_seconds
+    match_metric_type: observer
+    labels: {dag_id: "$1", task_id: "$2"}
+  - match: "airflow.dag.*.*.queued_duration"
+    name: airflow_task_queued_duration_seconds
+    match_metric_type: observer
+    labels: {dag_id: "$1", task_id: "$2"}
+  - match: "airflow.dag.*.*.scheduled_duration"
+    name: airflow_task_scheduled_duration_seconds
+    match_metric_type: observer
+    labels: {dag_id: "$1", task_id: "$2"}
+  - match: "airflow.pool.open_slots.*"
+    name: airflow_pool_open_slots
+    labels: {pool: "$1"}
+  - match: "airflow.pool.queued_slots.*"
+    name: airflow_pool_queued_slots
+    labels: {pool: "$1"}
+  - match: "airflow.pool.running_slots.*"
+    name: airflow_pool_running_slots
+    labels: {pool: "$1"}
+  - match: "airflow.dag_processing.last_runtime.*"
+    name: airflow_dag_processing_last_runtime_seconds
+    match_metric_type: observer
+    labels: {dag_file: "$1"}
+  - match: "airflow.dag_processing.last_run.seconds_ago.*"
+    name: airflow_dag_processing_last_run_seconds_ago
+    labels: {dag_file: "$1"}
+  # операторские метрики вида airflow.operator_successes_<Operator> экспортируются под именами по умолчанию

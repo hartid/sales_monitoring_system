@@ -1,0 +1,2 @@
+prometheus-client==0.21.1
+httpx==0.28.1

@@ -1,0 +1,15 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: email
+  group_by: ['...']            # без группировки: одно письмо на один алерт
+  group_wait: ${ALERT_GROUP_WAIT}
+  group_interval: ${ALERT_GROUP_INTERVAL}
+  repeat_interval: ${ALERT_REPEAT_INTERVAL}
+
+receivers:
+  - name: email
+    webhook_configs:           # письма формирует alert-notifier (цветной квадрат, summary/time/service/type/id)
+      - url: http://${NOTIFIER_HOST}:${NOTIFIER_PORT}/webhook
+        send_resolved: true

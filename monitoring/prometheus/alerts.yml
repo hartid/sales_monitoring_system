@@ -1,0 +1,149 @@
+groups:
+  - name: availability
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 1m
+        labels: {severity: critical, service: "{{ $labels.job }}"}
+        annotations: {summary: "Сервис {{ $labels.job }} недоступен для сбора метрик"}
+      - alert: HttpProbeFailed
+        expr: probe_success == 0
+        for: 1m
+        labels: {severity: critical, service: "{{ $labels.instance }}"}
+        annotations: {summary: "HTTP-проверка {{ $labels.instance }} не проходит"}
+      - alert: ContainerNotRunning
+        expr: docker_container_running{service!~".*-init|config-renderer"} == 0
+        for: 2m
+        labels: {severity: critical, service: "{{ $labels.service }}"}
+        annotations: {summary: "Контейнер {{ $labels.service }} не запущен"}
+
+  - name: portal
+    rules:
+      - alert: PortalEmailFailures
+        expr: increase(portal_emails_total{result="failed"}[10m]) > 0
+        labels: {severity: warning, service: portal-api}
+        annotations: {summary: "portal-api: не удалось отправить письмо пользователю (тип {{ $labels.kind }})"}
+      - alert: PortalHigh5xxRate
+        expr: |
+          sum(rate(portal_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(portal_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: critical, service: portal-api}
+        annotations: {summary: "portal-api: более 5% запросов завершаются ошибкой 5xx"}
+      - alert: AlertNotifierSendFailures
+        expr: increase(alert_notifier_emails_total{result="failed"}[10m]) > 0
+        labels: {severity: warning, service: alert-notifier}
+        annotations: {summary: "alert-notifier: не удалось отправить письмо об алерте (проверьте SMTP в .env)"}
+
+  - name: ingest
+    rules:
+      - alert: IngestHigh5xxRate
+        expr: |
+          sum(rate(ingest_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(ingest_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: critical, service: ingest-api}
+        annotations: {summary: "ingest-api: более 5% запросов завершаются ошибкой 5xx"}
+      - alert: IngestSlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(ingest_http_request_duration_seconds_bucket{path!="/metrics"}[5m]))) > 2
+        for: 10m
+        labels: {severity: warning, service: ingest-api}
+        annotations: {summary: "ingest-api: p95 времени ответа выше 2 с"}
+      - alert: IngestStoreErrors
+        expr: increase(ingest_store_errors_total[5m]) > 0
+        labels: {severity: critical, service: "ingest-api ({{ $labels.store }})"}
+        annotations: {summary: "ingest-api: ошибки записи в {{ $labels.store }}"}
+
+  - name: streaming
+    rules:
+      - alert: KafkaConsumerLagHigh
+        expr: sum by (topic) (kafka_consumer_lag{topic="sales-events"}) > 20000
+        for: 10m
+        labels: {severity: warning, service: streaming-service}
+        annotations: {summary: "Отставание streaming-service по sales-events превышает 20 000 сообщений"}
+      - alert: ClickHouseInsertErrors
+        expr: increase(clickhouse_insert_errors_total[5m]) > 0
+        labels: {severity: critical, service: streaming-service}
+        annotations: {summary: "Ошибки вставки в ClickHouse (таблица {{ $labels.table }})"}
+      - alert: StreamingProcessingErrors
+        expr: increase(processing_errors_total{stage!="lag_probe"}[5m]) > 0
+        labels: {severity: warning, service: streaming-service}
+        annotations: {summary: "streaming-service: ошибки обработки на стадии {{ $labels.stage }}"}
+      - alert: StreamingEventsDropped
+        expr: increase(streaming_dropped_events_total{reason="expired"}[15m]) > 0
+        labels: {severity: critical, service: streaming-service}
+        annotations: {summary: "Потеряны события: справочники так и не появились в ClickHouse"}
+      - alert: StreamingNoProgress
+        expr: time() - streaming_last_successful_batch_timestamp_seconds{worker="main"} > 600
+        for: 5m
+        labels: {severity: warning, service: streaming-service}
+        annotations: {summary: "streaming-service давно не обрабатывал новые пачки"}
+
+  - name: data-freshness
+    rules:
+      - alert: FactSalesStale
+        expr: time() - sales_fact_last_ingested_timestamp_seconds > 300
+        for: 5m
+        labels: {severity: critical, service: clickhouse}
+        annotations: {summary: "В fact_sales более 5 минут нет новых данных"}
+      - alert: MartRefreshStale
+        expr: time() - clickhouse_mart_refresh_last_success_timestamp_seconds > 300
+        for: 5m
+        labels: {severity: critical, service: "clickhouse ({{ $labels.view }})"}
+        annotations: {summary: "Витрина {{ $labels.view }} не обновлялась более 5 минут"}
+      - alert: MartRefreshFailed
+        expr: clickhouse_mart_refresh_failed == 1
+        for: 2m
+        labels: {severity: critical, service: "clickhouse ({{ $labels.view }})"}
+        annotations: {summary: "Ошибка обновления витрины {{ $labels.view }}"}
+      - alert: PipelineExporterSectionDown
+        expr: pipeline_exporter_section_up == 0
+        for: 3m
+        labels: {severity: warning, service: "pipeline-exporter ({{ $labels.section }})"}
+        annotations: {summary: "pipeline-exporter не может собрать секцию {{ $labels.section }}"}
+
+  - name: airflow
+    rules:
+      - alert: AirflowDagFailed
+        expr: airflow_dag_last_run_state{state="failed"} == 1
+        for: 1m
+        labels: {severity: critical, service: "airflow ({{ $labels.dag_id }})"}
+        annotations: {summary: "Последний запуск DAG {{ $labels.dag_id }} завершился ошибкой"}
+      - alert: AirflowDagNotSucceededRecently
+        expr: time() - airflow_dag_last_success_timestamp_seconds > 90000
+        for: 10m
+        labels: {severity: critical, service: "airflow ({{ $labels.dag_id }})"}
+        annotations: {summary: "DAG {{ $labels.dag_id }} не выполнялся успешно более 25 часов"}
+      - alert: AirflowImportErrors
+        expr: airflow_import_errors > 0
+        for: 5m
+        labels: {severity: critical, service: airflow}
+        annotations: {summary: "Airflow не может загрузить файлы DAG"}
+      - alert: AirflowSchedulerNoHeartbeat
+        expr: rate(airflow_scheduler_heartbeat[5m]) == 0
+        for: 5m
+        labels: {severity: critical, service: airflow}
+        annotations: {summary: "Планировщик Airflow не подаёт heartbeat"}
+
+  - name: resources
+    rules:
+      - alert: ContainerHighCpu
+        expr: |
+          sum by (service)
+            (rate(docker_container_cpu_usage_seconds_total{service!=""}[5m])) > 1.5
+        for: 10m
+        labels: {severity: warning, service: "{{ $labels.service }}"}
+        annotations: {summary: "{{ $labels.service }}: загрузка CPU выше 1.5 ядра"}
+      - alert: ContainerHighMemory
+        expr: |
+          sum by (service)
+            (docker_container_memory_working_set_bytes{service!=""}) > 3e9
+        for: 10m
+        labels: {severity: warning, service: "{{ $labels.service }}"}
+        annotations: {summary: "{{ $labels.service }}: потребление памяти выше 3 ГБ"}
+      - alert: ClickHouseTooManyParts
+        expr: ClickHouseAsyncMetrics_MaxPartCountForPartition > 200
+        for: 5m
+        labels: {severity: warning, service: clickhouse}
+        annotations: {summary: "ClickHouse: много кусков в партиции, вставки слишком мелкие или слияния не успевают"}

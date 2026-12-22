@@ -1,0 +1,68 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs: [{targets: ["${ALERTMANAGER_HOST}:${ALERTMANAGER_PORT}"]}]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:${PROMETHEUS_PORT}"]}]
+
+  # --- приложения проекта (prometheus_client) ---
+  - job_name: ingest-api
+    static_configs: [{targets: ["${INGEST_HOST}:${INGEST_PORT}"]}]
+  - job_name: streaming-service
+    static_configs: [{targets: ["streaming-service:${STREAMING_METRICS_PORT}"]}]
+  - job_name: shop-emulator
+    static_configs: [{targets: ["shop-emulator:${EMULATOR_METRICS_PORT}"]}]
+  - job_name: pipeline-exporter          # состояние DAG, свежесть данных, витрины, сверка источников
+    scrape_interval: 15s
+    static_configs: [{targets: ["pipeline-exporter:${PIPELINE_EXPORTER_PORT}"]}]
+
+  - job_name: portal-api
+    static_configs: [{targets: ["${PORTAL_HOST}:${PORTAL_PORT}"]}]
+  - job_name: alert-notifier
+    static_configs: [{targets: ["${NOTIFIER_HOST}:${NOTIFIER_PORT}"]}]
+  - job_name: alertmanager
+    static_configs: [{targets: ["${ALERTMANAGER_HOST}:${ALERTMANAGER_PORT}"]}]
+
+  # --- Airflow: statsd -> statsd-exporter ---
+  - job_name: airflow-statsd
+    static_configs: [{targets: ["statsd-exporter:${STATSD_EXPORTER_PORT}"]}]
+
+  # --- инфраструктура ---
+  - job_name: clickhouse
+    static_configs: [{targets: ["${CH_HOST}:${CH_PROMETHEUS_PORT}"]}]
+  - job_name: postgres
+    static_configs: [{targets: ["postgres-exporter:${PG_EXPORTER_PORT}"]}]
+  - job_name: mongodb
+    static_configs: [{targets: ["mongodb-exporter:${MONGO_EXPORTER_PORT}"]}]
+  - job_name: kafka
+    static_configs: [{targets: ["kafka-exporter:${KAFKA_EXPORTER_PORT}"]}]
+  - job_name: docker-exporter            # CPU / память / сеть / диск / перезапуски контейнеров
+    static_configs: [{targets: ["docker-exporter:${DOCKER_EXPORTER_PORT}"]}]
+  - job_name: grafana
+    static_configs: [{targets: ["${GRAFANA_HOST}:${GRAFANA_PORT}"]}]
+
+  # --- доступность по HTTP (blackbox) ---
+  - job_name: blackbox-http
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    static_configs:
+      - targets:
+          - http://${INGEST_HOST}:${INGEST_PORT}/health
+          - http://airflow-webserver:${AIRFLOW_WEB_PORT}/health
+          - http://${GRAFANA_HOST}:${GRAFANA_PORT}/api/health
+          - http://${CH_HOST}:${CH_PORT}/ping
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:${BLACKBOX_PORT}

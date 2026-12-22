@@ -1,0 +1,4 @@
+prometheus-client==0.21.1
+psycopg2-binary==2.9.10
+pymongo==4.10.1
+clickhouse-connect==0.8.11
