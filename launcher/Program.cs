@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Security.Cryptography;
 
-class SalesMonitor {
+partial class SalesMonitor {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SalesMonitor", "v1");
     static string docker;
     static string Url(int port) { return "http://127.0.0.1:" + port; }
@@ -100,6 +100,7 @@ class SalesMonitor {
         }
     }
 
+    #if !LITE
     static void Main(string[] args) {
         Console.OutputEncoding = Encoding.UTF8;
         try {
@@ -145,4 +146,5 @@ class SalesMonitor {
             if(!Console.IsInputRedirected) Console.ReadLine();
         }
     }
+#endif
 }

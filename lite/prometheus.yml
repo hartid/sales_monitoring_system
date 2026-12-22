@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 30s
+scrape_configs:
+  - job_name: portal
+    static_configs:
+      - targets: ['portal-api:8100']
+  - job_name: clickhouse
+    static_configs:
+      - targets: ['clickhouse:9363']
