@@ -44,10 +44,18 @@ def exercise(url, email, password):
         expect(page.locator(".cards")).not_to_contain_text("Средний чек")
         click("Сбросить фильтры")
         expect(page.locator(".cards")).to_contain_text("Средний чек")
-        if os.getenv("TEST_PG_DSN"):
-            with page.expect_download() as downloaded:
-                click("Скачать CSV")
-            assert "Выручка" in downloaded.value.path().read_text(encoding="utf-8-sig")
+        with page.expect_download() as downloaded:
+            click("Скачать CSV")
+        csv_text = downloaded.value.path().read_text(encoding="utf-8-sig")
+        assert "Выручка" in csv_text
+        if not os.getenv("TEST_PG_DSN") and os.getenv("QA_VERIFY_ORDERS"):
+            import csv
+            import json
+            from pathlib import Path
+            from decimal import Decimal
+            expected = json.loads(Path("reports/orders.json").read_text())
+            rows = csv.DictReader(csv_text.splitlines(), delimiter=";")
+            assert sum(Decimal(row["Выручка"]) for row in rows) == Decimal(expected["revenue"])
         for title in ["Товары", "Категории", "Бренды", "Магазины", "Сегменты", "Продавцы"]:
             click(title)
             expect(page.locator("#results section")).to_be_visible()

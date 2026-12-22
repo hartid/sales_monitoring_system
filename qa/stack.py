@@ -26,6 +26,11 @@ with httpx.Client(base_url=url, timeout=60) as client:
     assert data["kpis"]["orders"] == expected["orders"], data
     assert Decimal(str(data["kpis"]["revenue"])) == Decimal(expected["revenue"]), data
     print("Verified order count and revenue after duplicate delivery", data["kpis"])
+    import subprocess
+    with open("qa/grafana_check.py", "rb") as script:
+        subprocess.run(["docker", "compose", "exec", "-T", "portal-api", "python", "-",
+                        expected["revenue"], str(expected["orders"])], stdin=script, check=True)
+    os.environ["QA_VERIFY_ORDERS"] = "1"
     exercise(url, email, password)
     boards = client.get("/api/dashboards").raise_for_status().json()
     assert len(boards) == 3
@@ -38,4 +43,4 @@ with httpx.Client(base_url=url, timeout=60) as client:
         assert response.raise_for_status().content.startswith(b"\x89PNG")
     for section in ("overview", "shops", "segments", "sellers", "categories", "brands", "top-products"):
         client.get("/api/analytics/" + section).raise_for_status()
-    measure(url, token)
+    measure(url, token, workers=20, iterations=50)
