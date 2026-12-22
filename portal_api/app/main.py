@@ -9,7 +9,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from . import config
 from .db import make_pool, migrate_and_seed
 from .metrics import HTTP_DURATION, HTTP_INFLIGHT, HTTP_REQUESTS, init_metrics
-from .routers import admin, analytics, auth, dashboards, shops
+from .routers import admin, analytics, auth, dashboards, shops, history
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -29,7 +29,7 @@ app = FastAPI(title="Sales Monitoring: portal-api", version="1.0.0", lifespan=li
                           "заявки пользователей и магазинов, дашборды.")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
-for r in (auth.router, shops.router, admin.router, dashboards.router, analytics.router):
+for r in (auth.router, shops.router, admin.router, dashboards.router, analytics.router, history.router):
     app.include_router(r)
 
 

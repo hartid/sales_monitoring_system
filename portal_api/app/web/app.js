@@ -442,7 +442,8 @@ async function show(target) {
       return;
     }
     if (page === "tech") {
-      box.innerHTML = btn("snapshot:system-health", "Обновить");
+      box.innerHTML = '<div id="storage"></div>'+btn("go:tech", "Обновить");
+      storage();
       await snapshot("system-health");
       return;
     }
@@ -524,6 +525,42 @@ async function show(target) {
     }
   }
 }
+function volume(bytes) {
+  return (bytes/1048576).toLocaleString("ru-RU",{maximumFractionDigits:2})+" МиБ";
+}
+async function storage(){
+  const target=document.querySelector("#storage");
+  try{
+    const d=await api("history");
+    const archive=d.sizes.demo_history;
+    const rows=Object.entries(d.sizes).map(([k,v])=>({name:k,rowCount:v.rows,raw:volume(v.raw),disk:volume(v.disk)}));
+    labels.rowCount="Строк"; labels.raw="Без сжатия"; labels.disk="На диске";
+    target.innerHTML='<section><h2>Объём ClickHouse</h2>'+table(rows)+'</section>'+
+      '<section><h2>Синтетическая история продаж</h2><p>Отдельный учебный набор за 2023–2024 годы. В показатели магазинов не входит.</p>'+
+      '<p id="progress">'+(archive?archive.rows.toLocaleString("ru-RU")+" заказов · "+volume(archive.raw)+" без сжатия · "+volume(archive.disk)+" на диске":"История пока не создана")+'</p>'+
+      (d.generate && (!archive || archive.raw<d.target)?btn("generate","Создать до 1 ГиБ без сжатия","primary"):"")+
+      (d.groups.length?table(d.groups)+btn("print","Печать / PDF"):"")+'</section>';
+  }catch(e){target.textContent=e.message}
+}
+async function generate(){
+  if(!confirm("Будут созданы миллионы учебных заказов. Убедитесь, что на диске Docker свободно хотя бы 3 ГиБ. Продолжить?"))return;
+  document.querySelector("#progress").nextElementSibling.disabled=true;
+  const id=generation;
+  const progress=document.querySelector("#progress");
+  let stop=false;
+  const cancel=document.createElement("button");
+  cancel.textContent="Остановить после партии";
+  cancel.onclick=()=>stop=true;
+  progress.after(cancel);
+  try{
+    while(id===generation && !stop){
+      const size=await api("history/batch",{});
+      progress.textContent=size.rows.toLocaleString("ru-RU")+" заказов · "+volume(size.raw)+" без сжатия · "+volume(size.disk)+" на диске";
+      if(size.raw>=1073741824)break;
+      await new Promise(resolve=>setTimeout(resolve,300));
+    }
+  }finally{if(id===generation)await storage()}
+}
 async function snapshot(key) {
   const id = generation;
   const box = document.querySelector("#body");
@@ -532,8 +569,8 @@ async function snapshot(key) {
   panel.id = "snapshot";
   panel.tabIndex = -1;
   panel.textContent = "Подготовка снимка Grafana…";
-  box.prepend(panel);
-  panel.focus();
+  if(page==="tech")box.append(panel);else box.prepend(panel);
+  if(page!=="tech")panel.focus();
   let blob;
   try {
     blob = await api("dashboards/" + key + "/snapshot");
@@ -617,6 +654,7 @@ root.onclick = (e) => {
         return download();
       case "print":
         return window.print();
+      case "generate":return generate();
       case "snapshot":
         return snapshot(arg);
       case "next":
