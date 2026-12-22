@@ -53,4 +53,4 @@ TEST_PG_DSN=postgresql://qa:password@localhost:5432/portal_qa RUN_LOAD=1 python 
 
 В Linux установите также chdb для проверки SQL. Workflow portal.yml проверяет изолированную базу, затем запускает портал с ClickHouse, Mailpit, Grafana и renderer. Скрипт qa/stack.py создаёт тестовые записи, проверяет PNG и доступность витрин, затем запускает нагрузку. Содержимое панелей нужно сверить на стенде с данными. На этой машине Docker отсутствует, поэтому этот этап пока не подтверждён.
 
-Для повторного измерения на выделенном стенде с тестовым токеном администратора или аналитика задайте переменные QA_URL и QA_TOKEN. Команда WORKERS=20 ITERATIONS=50 python qa/load.py выполнит 1000 запросов. Артефакты CI включают portal.xml и load-result.json.
+Для повторного измерения на выделенном стенде с тестовым токеном администратора или аналитика задайте переменные QA_URL и QA_TOKEN. Команда WORKERS=20 ITERATIONS=50 python qa/load.py выполнит 1000 запросов. Артефакты CI включают reports/tests.xml, reports/coverage.xml, reports/summary.md, reports/load.json и load-result.json.

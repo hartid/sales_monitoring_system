@@ -1,0 +1,7 @@
+-r ../portal_api/requirements.txt
+-r ../ingest_api/requirements.txt
+-r ../streaming_service/requirements.txt
+-r ../shop_emulator/requirements.txt
+pytest>=8,<10
+pytest-cov>=6,<8
+playwright>=1.50,<2

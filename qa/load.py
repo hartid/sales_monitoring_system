@@ -30,7 +30,7 @@ def measure(url, token, workers=10, iterations=30):
                   rps=round(len(times) / elapsed, 2),
                   **{f"p{p}_ms": round(times[(len(times)*p-1)//100], 2) for p in (50, 95, 99)})
     print(json.dumps(report))
-    Path("load-result.json").write_text(json.dumps(report, indent=2))
+    Path(os.getenv("LOAD_REPORT", "load-result.json")).write_text(json.dumps(report, indent=2))
     if report["errors"] or report["p95_ms"] > float(os.getenv("P95_MS", "2000")):
         raise RuntimeError("Load criteria not met")
 
