@@ -22,8 +22,7 @@ docker compose up --build
 
 | Сервис | Адрес | Доступ |
 | --- | --- | --- |
-| Grafana (дашборды Sales Overview, Sellers) | http://localhost:3000 | admin / admin |
-| Grafana: технический дашборд **System Health** | http://localhost:3000 (папка Sales Monitoring) | admin / admin |
+| Портал и снимки Grafana | http://localhost:8100 | Учётная запись портала |
 | **portal-api** (регистрация, JWT, роли, Swagger) | http://localhost:8100/docs | admin@example.com / Admin#Sales2026 |
 | Почта (Mailpit: все письма портала и алертов) | http://localhost:8025 | — |
 | Alertmanager | http://localhost:9093 | — |
@@ -218,7 +217,6 @@ TEST_PG_DSN=postgresql://user:pass@127.0.0.1:5432/sales_test python -m pytest te
   запись с «старым» `updated_at` от другого магазина не потеряется. Повторные выгрузки безопасны.
 * В ключ сортировки `fact_sales` добавлен `status` (после `line_no`), чтобы строки `created`/`paid` с одинаковым временем не схлопнулись.
 * `ingest-api` работает в одном процессе uvicorn, чтобы метрики `/metrics` были согласованными (при горизонтальном масштабировании нужен multiprocess-режим prometheus_client).
-* Не реализовано (вне текущей задачи): фронтенд (portal-api уже отдаёт всё необходимое: меню по ролям, карточки, данные дашбордов).
 
 ## Диагностика мониторинга
 
@@ -229,3 +227,7 @@ TEST_PG_DSN=postgresql://user:pass@127.0.0.1:5432/sales_test python -m pytest te
   Для `airflow-statsd` причиной была ошибка в `monitoring/statsd/mapping.yml` (контейнер падал при старте); исправлено.
 * После правки конфигов мониторинга: `docker compose up -d --build --remove-orphans && docker compose restart prometheus statsd-exporter`
   (bind-mount конфигурации сам по себе контейнер не перезапускает; дашборды Grafana подхватываются автоматически за ~30 секунд).
+
+## Веб-портал
+
+[Роли, запуск, выгрузки и протокол испытаний](docs/portal.md). В существующий .env добавьте случайный RENDER_TOKEN до запуска Compose. Поле grafana_url содержит защищённый путь API к снимку.

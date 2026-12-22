@@ -1,0 +1,40 @@
+name: Portal QA
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  portal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          cp .env.example .env
+          pip install -r portal_api/requirements.txt pytest httpx playwright chdb
+          python -m playwright install --with-deps chromium
+          docker compose config --quiet
+          docker compose up -d --wait postgres
+          docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" portal_qa'
+      - name: Portal tests on isolated database
+        run: |
+          export TEST_PG_DSN=$(docker compose exec -T postgres sh -c 'printf "postgresql://%s:%s@127.0.0.1:" "$POSTGRES_USER" "$POSTGRES_PASSWORD"')$(docker compose port postgres 5432 | cut -d: -f2)/portal_qa
+          python -m pytest -q tests/test_portal_api.py tests/test_portal_browser.py --junitxml=portal.xml
+      - name: Browser, real marts, Grafana and load
+        run: |
+          docker compose up -d --build portal-api grafana renderer
+          curl --retry 40 --retry-connrefused --retry-delay 3 --fail http://127.0.0.1:8100/health
+          export DEFAULT_ADMIN_EMAIL=$(grep '^DEFAULT_ADMIN_EMAIL=' .env | cut -d= -f2)
+          export DEFAULT_ADMIN_PASSWORD=$(grep '^DEFAULT_ADMIN_PASSWORD=' .env | cut -d= -f2)
+          python qa/stack.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portal-reports
+          path: |
+            portal.xml
+            load-result.json
+      - if: always()
+        run: docker compose down

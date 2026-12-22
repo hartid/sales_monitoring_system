@@ -57,7 +57,7 @@ services:
       PGPORT: ${POSTGRES_PORT?not set in .env}
       TOKEN_TEMPLATE: ${TOKEN_TEMPLATE?not set in .env}   # для postgres/init/02_dev_tokens.sh
       SHOPS_COUNT: ${SHOPS_COUNT?not set in .env}
-    ports: ["${POSTGRES_PUBLISH_PORT?not set in .env}:${POSTGRES_PORT?not set in .env}"]
+    ports: ["127.0.0.1:${POSTGRES_PUBLISH_PORT?not set in .env}:${POSTGRES_PORT?not set in .env}"]
     volumes:
       - pg-data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
@@ -71,7 +71,7 @@ services:
     image: mongo:7
     restart: unless-stopped
     command: ["mongod", "--port", "${MONGO_PORT?not set in .env}", "--bind_ip_all"]
-    ports: ["${MONGO_PUBLISH_PORT?not set in .env}:${MONGO_PORT?not set in .env}"]
+    ports: ["127.0.0.1:${MONGO_PUBLISH_PORT?not set in .env}:${MONGO_PORT?not set in .env}"]
     volumes: [mongo-data:/data/db]
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--port", "${MONGO_PORT?not set in .env}", "--eval", "db.adminCommand('ping').ok"]
@@ -125,7 +125,7 @@ services:
       CH_PORT: ${CH_PORT?not set in .env}                       # читаются из config.d/server-config.xml (from_env)
       CH_NATIVE_PORT: ${CH_NATIVE_PORT?not set in .env}
       CH_PROMETHEUS_PORT: ${CH_PROMETHEUS_PORT?not set in .env}
-    ports: ["${CH_PUBLISH_HTTP_PORT?not set in .env}:${CH_PORT?not set in .env}", "${CH_PUBLISH_NATIVE_PORT?not set in .env}:${CH_NATIVE_PORT?not set in .env}"]
+    ports: ["127.0.0.1:${CH_PUBLISH_HTTP_PORT?not set in .env}:${CH_PORT?not set in .env}", "127.0.0.1:${CH_PUBLISH_NATIVE_PORT?not set in .env}:${CH_NATIVE_PORT?not set in .env}"]
     ulimits:
       nofile: {soft: 262144, hard: 262144}
     volumes:
@@ -237,6 +237,9 @@ services:
       DEFAULT_TECH_PASSWORD: ${DEFAULT_TECH_PASSWORD?not set in .env}
       PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL?not set in .env}
       PORTAL_CORS_ORIGINS: ${PORTAL_CORS_ORIGINS?not set in .env}
+      INTERNAL_GRAFANA: http://grafana:${GRAFANA_PORT}
+      SNAPSHOT_USER: ${GRAFANA_ADMIN_USER}
+      SNAPSHOT_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GRAFANA_PUBLIC_URL: ${GRAFANA_PUBLIC_URL?not set in .env}
       INGEST_PUBLIC_URL: ${INGEST_PUBLIC_URL?not set in .env}
     ports: ["${PORTAL_PUBLISH_PORT?not set in .env}:${PORTAL_PORT?not set in .env}"]
@@ -284,7 +287,7 @@ services:
   airflow-webserver:
     <<: *airflow-common
     command: webserver
-    ports: ["${AIRFLOW_PUBLISH_PORT?not set in .env}:${AIRFLOW_WEB_PORT?not set in .env}"]
+    ports: ["127.0.0.1:${AIRFLOW_PUBLISH_PORT?not set in .env}:${AIRFLOW_WEB_PORT?not set in .env}"]
     depends_on:
       <<: *airflow-deps
       airflow-init: {condition: service_completed_successfully}
@@ -302,6 +305,12 @@ services:
       airflow-init: {condition: service_completed_successfully}
 
   # ----------------------------------------------------------------- Grafana
+  renderer:
+    image: grafana/grafana-image-renderer:3.12.6
+    environment:
+      AUTH_TOKEN: ${RENDER_TOKEN:?Set RENDER_TOKEN}
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:11.4.0
     restart: unless-stopped
@@ -309,7 +318,12 @@ services:
       GF_SERVER_HTTP_PORT: ${GRAFANA_PORT?not set in .env}
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER?not set in .env}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD?not set in .env}
-      GF_SECURITY_ALLOW_EMBEDDING: ${GRAFANA_ALLOW_EMBEDDING?not set in .env}
+      GF_SECURITY_ALLOW_EMBEDDING: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_RENDERING_SERVER_URL: http://renderer:8081/render
+      GF_RENDERING_CALLBACK_URL: http://grafana:${GRAFANA_PORT}/
+      GF_RENDERING_RENDERER_TOKEN: ${RENDER_TOKEN:?Set RENDER_TOKEN}
       GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/sales_overview.json
       CH_HOST: ${CH_HOST?not set in .env}                 # подставляются в provisioning/datasources/*.yml
@@ -319,7 +333,7 @@ services:
       CH_DB: ${CH_DB?not set in .env}
       PROMETHEUS_HOST: ${PROMETHEUS_HOST?not set in .env}
       PROMETHEUS_PORT: ${PROMETHEUS_PORT?not set in .env}
-    ports: ["${GRAFANA_PUBLISH_PORT?not set in .env}:${GRAFANA_PORT?not set in .env}"]
+
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
@@ -375,7 +389,7 @@ services:
       - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION?not set in .env}
       - --web.listen-address=:${PROMETHEUS_PORT?not set in .env}
       - --web.enable-lifecycle
-    ports: ["${PROMETHEUS_PUBLISH_PORT?not set in .env}:${PROMETHEUS_PORT?not set in .env}"]
+    ports: ["127.0.0.1:${PROMETHEUS_PUBLISH_PORT?not set in .env}:${PROMETHEUS_PORT?not set in .env}"]
     volumes:
       - rendered-config:/rendered:ro
       - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -394,7 +408,7 @@ services:
       - --config.file=/rendered/alertmanager.yml
       - --storage.path=/alertmanager
       - --web.listen-address=:${ALERTMANAGER_PORT?not set in .env}
-    ports: ["${ALERTMANAGER_PUBLISH_PORT?not set in .env}:${ALERTMANAGER_PORT?not set in .env}"]
+    ports: ["127.0.0.1:${ALERTMANAGER_PUBLISH_PORT?not set in .env}:${ALERTMANAGER_PORT?not set in .env}"]
     volumes:
       - rendered-config:/rendered:ro
       - alertmanager-data:/alertmanager
@@ -424,7 +438,7 @@ services:
     environment:
       MP_SMTP_BIND_ADDR: 0.0.0.0:${SMTP_PORT?not set in .env}
       MP_UI_BIND_ADDR: 0.0.0.0:${MAILPIT_UI_PORT?not set in .env}
-    ports: ["${MAILPIT_UI_PORT?not set in .env}:${MAILPIT_UI_PORT?not set in .env}"]
+    ports: ["127.0.0.1:${MAILPIT_UI_PORT?not set in .env}:${MAILPIT_UI_PORT?not set in .env}"]
 
   pipeline-exporter:        # состояние DAG, свежесть fact_sales, обновление витрин, сверка источников
     build: ./monitoring/pipeline_exporter

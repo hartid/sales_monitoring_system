@@ -26,7 +26,7 @@ def describe(d: dict, role: str) -> dict:
     item = {"key": d["key"], "title": d["title"], "kind": d["kind"], "description": d["description"],
             "scope": "own_shops" if (d["kind"] == "business" and role == "shop_owner") else "all"}
     if role in GRAFANA_ROLES[d["kind"]]:
-        item["grafana_url"] = f"{config.GRAFANA_PUBLIC_URL}/d/{d['grafana_uid']}?kiosk&refresh=30s"
+        item["grafana_url"] = f"/api/dashboards/{d['key']}/snapshot"
     if d["data_api"]:  # для shop_owner данные отдаёт только API: фильтр по его магазинам выполняется на сервере
         item["data_api"] = d["data_api"]
     return item
@@ -46,3 +46,14 @@ def get_dashboard(key: str, user: dict = Depends(current_user)):
                 raise HTTPException(403, "Нет доступа к этому дашборду")
             return describe(d, user["role"])
     raise HTTPException(404, "Дашборд не найден")
+
+@router.get("/{key}/snapshot")
+def dashboard_snapshot(key: str, user: dict = Depends(current_user)):
+    from .render import snapshot
+
+    board = next((d for d in CATALOG if d["key"] == key), None)
+    if not board:
+        raise HTTPException(404, "Дашборд не найден")
+    if user["role"] not in GRAFANA_ROLES[board["kind"]]:
+        raise HTTPException(403, "Нет доступа к снимку")
+    return snapshot(board["grafana_uid"])

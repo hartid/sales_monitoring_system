@@ -58,3 +58,16 @@ def health():
 @app.get("/metrics", include_in_schema=False)
 def metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+
+WEB = Path(__file__).parent / "web"
+app.mount("/ui", StaticFiles(directory=WEB), name="ui")
+
+
+@app.get("/", include_in_schema=False)
+def portal():
+    return FileResponse(WEB / "index.html")

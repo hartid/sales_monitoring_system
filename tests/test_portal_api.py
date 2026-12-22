@@ -36,6 +36,7 @@ class FakeCH:
     def query(self, sql, parameters=None):
         self.calls.append((sql, parameters))
         rows = [{"revenue": 100.0, "cost": 40.0, "commission": 10.0, "profit": 50.0}] if "AS commission" in sql and "mart_daily_product" in sql \
+            else [{"day": "2026-01-02", "revenue": 100, "cost": 40, "profit": 50}] if "GROUP BY day" in sql \
             else [{"orders": 2, "paid_revenue": 100.0}] if "mart_daily_shop" in sql and "AS orders" in sql and "GROUP BY" not in sql else []
         return type("R", (), {"named_results": lambda self_: iter(rows)})()
 
@@ -390,3 +391,18 @@ def test_analytics_sql_on_clickhouse_engine_with_owner_isolation(env, monkeypatc
     top = c.get(f"/api/analytics/top-products?{q}&limit=5&brand=Aurora", headers=H(owner)).json()["items"]
     assert top[0]["product_id"] == "p-1" and top[0]["brand"] == "Aurora" and top[0]["units"] == 2
     assert c.get(f"/api/analytics/top-products?{q}&brand=Nope", headers=H(owner)).json()["items"] == []
+
+def test_dashboard_snapshot_permissions(env, monkeypatch):
+    from portal_app.routers import render
+    monkeypatch.setattr(render, "snapshot", lambda uid: uid)
+    c, _, _ = env
+    admin = admin_tok(c)
+    tech = login(c, config.DEFAULT_TECH_EMAIL, config.DEFAULT_TECH_PASSWORD).json()["access_token"]
+    _, owner = make_user(c, admin, "owner@example.com", "shop_owner")
+    _, analyst = make_user(c, admin, "analyst@example.com", "analyst")
+    for board in ["sales-overview", "sellers", "system-health"]:
+        path = f"/api/dashboards/{board}/snapshot"
+        assert c.get(path).status_code == 401
+        for token in [owner, analyst, tech, admin]:
+            allowed = token in (admin, tech if board == "system-health" else analyst)
+            assert c.get(path, headers=H(token)).status_code == (200 if allowed else 403)
