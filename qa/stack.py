@@ -44,3 +44,18 @@ with httpx.Client(base_url=url, timeout=60) as client:
     for section in ("overview", "shops", "segments", "sellers", "categories", "brands", "top-products"):
         client.get("/api/analytics/" + section).raise_for_status()
     measure(url, token, workers=20, iterations=50)
+
+    result = json.loads(Path("load-result.json").read_text())
+    summary = (
+        "## Проверка Docker Compose\n\n"
+        f"После {expected['submitted']} событий учтено {expected['orders']} заказов. "
+        f"Выручка {expected['revenue']} сверена с CSV и запросом панели Grafana.\n\n"
+        "| Потоки | Запросы | Ошибки | RPS | p50, мс | p95, мс | p99, мс |\n"
+        "|---|---|---|---|---|---|---|\n"
+        + "| " + " | ".join(str(result[k]) for k in
+            ("workers", "requests", "errors", "rps", "p50_ms", "p95_ms", "p99_ms")) + " |\n"
+    )
+    Path("reports/compose.md").write_text(summary, encoding="utf-8")
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
+            file.write(summary)

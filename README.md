@@ -230,7 +230,7 @@ TEST_PG_DSN=postgresql://user:pass@127.0.0.1:5432/sales_test python -m pytest te
 
 ## Веб-портал
 
-[Роли, запуск, выгрузки и протокол испытаний](docs/portal.md). В существующий .env добавьте случайный RENDER_TOKEN до запуска Compose. Поле grafana_url содержит защищённый путь API к снимку.
+[Роли, запуск, выгрузки и протокол испытаний](docs/portal.md). В существующий .env добавьте уникальные RENDER_TOKEN и GRAFANA_VIEWER_PASSWORD до запуска Compose. Поле grafana_url содержит защищённый путь API к снимку.
 
 ## Контроль качества
 
