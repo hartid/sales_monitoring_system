@@ -122,6 +122,11 @@ def overview(request: Request, f: Filters = Depends(filters)):
         return {**meta(f), "kpis": None, "daily": []}
     sql, p = _w(SQL_KPI, f, product=True)
     kpi = rows(request, sql, p)[0]
+    if f.brands or f.cats:
+        # The product mart has no distinct order count. Never mix unfiltered
+        # shop KPIs with results for a particular product selection.
+        sql, p = _w(SQL_DAILY, f, product=True)
+        return {**meta(f), "kpis": kpi, "daily": rows(request, sql, p)}
     sql, p = _w(SQL_ORDERS, f)
     o = rows(request, sql, p)[0]
     sql, p = _w(SQL_DAILY, f, product=True)

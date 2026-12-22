@@ -79,6 +79,7 @@ const form = (name, body, action, cls = "") =>
   submit(action) +
   "</form>";
 const logo = '<b class="logo">Контур</b>';
+let searchEmail = "";
 let session,
   page,
   generation = 0,
@@ -198,6 +199,37 @@ function table(rows) {
     "</tbody></table>"
   );
 }
+function ranking(rows) {
+  const top = [...rows]
+    .filter((r) => Number.isFinite(r.revenue))
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 5);
+  if (!top.length) return "";
+  const max = Math.max(1, ...top.map((r) => Math.abs(r.revenue)));
+  return (
+    "<h2>Лидеры по выручке</h2>" +
+    top
+      .map(
+        (r) =>
+          '<div class="ranking"><strong>' +
+          esc(
+            r.name ||
+              [r.segment, r.region].filter(Boolean).join(" · ") ||
+              r.shop_id ||
+              "Без названия",
+          ) +
+          '</strong><div><i style="width:' +
+          (100 * Math.abs(r.revenue)) / max +
+          "%;background:" +
+          (r.revenue < 0 ? "#ba5143" : "#028371") +
+          '"></i></div><b>' +
+          esc(r.revenue.toLocaleString("ru-RU")) +
+          "</b></div>",
+      )
+      .join("") +
+    "<br>"
+  );
+}
 function chart(rows) {
   if (!rows.length) return "";
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.revenue)));
@@ -226,7 +258,11 @@ function chart(rows) {
         );
       })
       .join("") +
-    '<path d="M0 90H940" stroke="#aac"/></svg>'
+    '<path d="M0 90H940" stroke="#aac"/></svg><div class="axis"><small>' +
+    esc(rows[0].day) +
+    "</small><small>" +
+    esc(rows.at(-1).day) +
+    "</small></div>"
   );
 }
 function download() {
@@ -278,7 +314,15 @@ function management(rows) {
                   "</option>",
               )
               .join("") +
-            "</select></label>",
+            "</select></label>" +
+            (page === "users"
+              ? input(
+                  "q",
+                  "Поиск по почте",
+                  "search",
+                  'value="' + esc(searchEmail) + '"',
+                )
+              : ""),
           "Показать",
           "row",
         )) +
@@ -290,7 +334,23 @@ function management(rows) {
             ? action("rotate-key", "Перевыпустить ключ")
             : ""
           : r.status === "pending"
-            ? action("approve", "Одобрить") +
+            ? (page === "users"
+                ? '<label>Выдать роль<select name="role">' +
+                  ["analyst", "shop_owner"]
+                    .map(
+                      (k) =>
+                        '<option value="' +
+                        k +
+                        '" ' +
+                        (r.requested_role === k ? "selected" : "") +
+                        ">" +
+                        roles[k] +
+                        "</option>",
+                    )
+                    .join("") +
+                  "</select></label><br>"
+                : "") +
+              action("approve", "Одобрить") +
               " " +
               action("reject", "Отклонить")
             : r.status === "active" && !["admin", "tech"].includes(r.role)
@@ -373,7 +433,10 @@ async function show(target) {
             ? ""
             : "?limit=25&offset=" +
               offset +
-              (status ? "&status=" + status : "")),
+              (status ? "&status=" + status : "") +
+              (page === "users"
+                ? "&q=" + encodeURIComponent(searchEmail)
+                : "")),
       );
       if (id === generation) box.innerHTML = management(rows);
       return;
@@ -383,7 +446,12 @@ async function show(target) {
       await snapshot("system-health");
       return;
     }
-    const product = ["top-products", "brands", "categories"].includes(page);
+    const product = [
+      "overview",
+      "top-products",
+      "brands",
+      "categories",
+    ].includes(page);
     const field = (k, t, type = "text") =>
       input(k, t, type, 'value="' + esc(filters[k]) + '"');
     box.innerHTML =
@@ -397,19 +465,35 @@ async function show(target) {
             : ""),
         "Применить",
         "row",
-      ) + '<div id="results">Загрузка…</div>';
+      ) +
+      btn("reset", "Сбросить фильтры") +
+      '<div id="results">Загрузка…</div>';
     const query = new URLSearchParams();
     for (const [k, v] of new FormData(box.querySelector("form")))
       for (const s of v.split(",")) if (s.trim()) query.append(k, s.trim());
     const data = await api("analytics/" + page + "?" + query);
     if (id !== generation) return;
     records = data.daily || data.items;
+    const scope = [...query]
+      .filter(([key]) => !key.startsWith("date_"))
+      .map(
+        ([k, v]) =>
+          (({ shop_ids: "Магазин", category: "Категория", brand: "Бренд" })[
+            k
+          ] || k) +
+          " · " +
+          v,
+      )
+      .join(" / ");
     const board = page === "sellers" ? "sellers" : "sales-overview";
     box.querySelector("#results").innerHTML =
       '<div class="row">' +
       esc(data.date_from) +
       " — " +
       esc(data.date_to) +
+      "<small>" +
+      esc(scope) +
+      "</small>" +
       (records.length
         ? btn("csv", "Скачать CSV") + btn("print", "Печать / PDF")
         : "") +
@@ -429,7 +513,7 @@ async function show(target) {
         )
         .join("") +
       "</div><section>" +
-      chart(data.daily || []) +
+      (data.daily ? chart(data.daily) : ranking(records)) +
       table(records) +
       "</section>";
   } catch (e) {
@@ -446,8 +530,10 @@ async function snapshot(key) {
   box.querySelector("#snapshot")?.remove();
   const panel = document.createElement("section");
   panel.id = "snapshot";
+  panel.tabIndex = -1;
   panel.textContent = "Подготовка снимка Grafana…";
-  box.append(panel);
+  box.prepend(panel);
+  panel.focus();
   let blob;
   try {
     blob = await api("dashboards/" + key + "/snapshot");
@@ -458,7 +544,10 @@ async function snapshot(key) {
   if (id !== generation) return;
   if (image) URL.revokeObjectURL(image);
   image = URL.createObjectURL(blob);
-  panel.innerHTML = '<img alt="Grafana" src="' + image + '">';
+  panel.innerHTML =
+    '<p>Grafana · последние 7 дней · все магазины · фильтры таблицы не применяются</p><img alt="Grafana" src="' +
+    image +
+    '">';
 }
 async function run(button, fn) {
   button.disabled = true;
@@ -486,6 +575,7 @@ root.onsubmit = (e) => {
         Object.assign(filters, data);
         return show(page);
       case "status":
+        searchEmail = data.q || "";
         status = data.status;
         offset = 0;
         return show(page);
@@ -511,7 +601,11 @@ root.onclick = (e) => {
   const [action, arg, key] = b.dataset.action.split(":");
   run(b, async () => {
     switch (action) {
+      case "reset":
+        filters = {};
+        return show(page);
       case "go":
+        searchEmail = "";
         status = "";
         offset = 0;
         return show(arg);
@@ -539,7 +633,11 @@ root.onclick = (e) => {
         const current = page;
         const result = await api(
           resource() + "/" + arg + "/" + key,
-          reason ? { reason } : {},
+          key === "approve" && page === "users"
+            ? { role: b.closest("article").querySelector("select").value }
+            : reason
+              ? { reason }
+              : {},
         );
         if (session && current === page) {
           toast(result.message || "Решение сохранено");

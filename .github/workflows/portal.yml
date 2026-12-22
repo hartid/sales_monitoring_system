@@ -32,15 +32,17 @@ jobs:
       - name: Browser, real marts, Grafana and load
         run: |
           docker compose up -d --build portal-api grafana renderer ingest-api streaming-service airflow-scheduler
-          curl --retry 40 --retry-connrefused --retry-delay 3 --fail http://127.0.0.1:8100/health
+          curl --retry 40 --retry-all-errors --retry-delay 3 --fail http://127.0.0.1:8100/health
           export DEFAULT_ADMIN_EMAIL=$(grep '^DEFAULT_ADMIN_EMAIL=' .env | cut -d= -f2)
           export DEFAULT_ADMIN_PASSWORD=$(grep '^DEFAULT_ADMIN_PASSWORD=' .env | cut -d= -f2)
-          curl --retry 30 --retry-connrefused --retry-delay 3 --fail http://127.0.0.1:8000/health
+          curl --retry 30 --retry-all-errors --retry-delay 3 --fail http://127.0.0.1:8000/health
           python qa/pipeline.py
           docker compose exec -T airflow-scheduler airflow dags test sync_dimensions_daily
           python qa/stack.py
       - if: failure()
-        run: docker compose ps -a
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=30 viewer-init portal-api streaming-service
       - uses: actions/upload-artifact@v4
         if: always()
         with:

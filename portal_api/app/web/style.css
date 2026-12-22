@@ -244,3 +244,47 @@ summary {
     break-inside: avoid;
   }
 }
+.ranking {
+  display: grid;
+  grid-template-columns: minmax(0, 32%) 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  font-size: 14px;
+}
+.ranking strong {
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.ranking div {
+  background: #edf3f7;
+  border-radius: 6px;
+}
+.ranking i {
+  display: block;
+  height: 10px;
+  border-radius: 6px;
+}
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+#results {
+  margin-top: 20px;
+}
+#snapshot:focus {
+  outline: none;
+}
+@media print {
+  form,
+  #snapshot {
+    display: none !important;
+  }
+  .ranking i {
+    print-color-adjust: exact;
+  }
+  main {
+    padding: 0;
+  }
+}

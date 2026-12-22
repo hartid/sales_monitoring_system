@@ -34,6 +34,16 @@ def exercise(url, email, password):
         expect(page.locator("#login")).to_be_visible()
         login(email, password)
         expect(page.locator(".cards")).to_contain_text("Выручка")
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        page.set_viewport_size({"width": 1280, "height": 900})
+        assert page.pdf(format="A4").startswith(b"%PDF")
+        fill("brand", "QA")
+        click("Применить")
+        expect(page.locator("#results")).to_contain_text("Бренд · QA")
+        expect(page.locator(".cards")).not_to_contain_text("Средний чек")
+        click("Сбросить фильтры")
+        expect(page.locator(".cards")).to_contain_text("Средний чек")
         if os.getenv("TEST_PG_DSN"):
             with page.expect_download() as downloaded:
                 click("Скачать CSV")
