@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Diagnostics;
 using System.Threading;
@@ -49,7 +49,7 @@ partial class SalesMonitor {
             }
             var saved=Path.Combine(root,"port.txt");
             int port;
-            if(File.Exists(saved) && int.TryParse(File.ReadAllText(saved),out port) && Ready(port)) {
+            if(File.Exists(Path.Combine(root,"installed-1.2")) && File.Exists(saved) && int.TryParse(File.ReadAllText(saved),out port) && Ready(port)) {
                 if(!Run(Compose+"exec -T portal-api python check.py"))
                     Console.WriteLine("Повторная настройка Grafana…");
                 else {Open(port);return;}
@@ -71,6 +71,7 @@ partial class SalesMonitor {
                 if(i>=90) throw new Exception("Портал не отвечает.");
                 Thread.Sleep(2000);
             }
+            File.WriteAllText(Path.Combine(root,"installed-1.2"),"1.2");
             Open(port);
             if(!Run(Compose+"wait viewer-init") || !Run(Compose+"exec -T portal-api python check.py")){
                 Run(Compose+"logs --tail 12 viewer-init grafana renderer");

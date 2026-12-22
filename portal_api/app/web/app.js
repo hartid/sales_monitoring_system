@@ -8,7 +8,7 @@ const titles = {
   shops: "Магазины",
   segments: "Сегменты",
   sellers: "Продавцы",
-  tech: "Состояние системы",
+
   users: "Пользователи",
   requests: "Заявки магазинов",
   mine: "Мои магазины",
@@ -388,7 +388,7 @@ async function show(target) {
     role = session.user.role;
   const pages = [
     ...(role === "tech" ? [] : Object.keys(titles).slice(0, 7)),
-    ...(["admin", "tech"].includes(role) ? ["tech"] : []),
+
     ...(role === "admin"
       ? ["users", "requests"]
       : role === "shop_owner"
@@ -424,6 +424,10 @@ async function show(target) {
           "Сменить пароль",
         ) +
         "</section>";
+      if (role === "admin") {
+        box.insertAdjacentHTML("afterbegin", '<div id="storage"></div>');
+        storage();
+      }
       return;
     }
     if (["users", "requests", "mine"].includes(page)) {
@@ -439,12 +443,6 @@ async function show(target) {
                 : "")),
       );
       if (id === generation) box.innerHTML = management(rows);
-      return;
-    }
-    if (page === "tech") {
-      box.innerHTML = '<div id="storage"></div>'+btn("go:tech", "Обновить");
-      storage();
-      await snapshot("system-health");
       return;
     }
     const product = [
@@ -486,7 +484,7 @@ async function show(target) {
           v,
       )
       .join(" / ");
-    const board = page === "sellers" ? "sellers" : "sales-overview";
+    const board = "sales-overview";
     box.querySelector("#results").innerHTML =
       '<div class="row">' +
       esc(data.date_from) +
@@ -498,7 +496,7 @@ async function show(target) {
       (records.length
         ? btn("csv", "Скачать CSV") + btn("print", "Печать / PDF")
         : "") +
-      (role === "shop_owner"
+      (role === "shop_owner" || page !== "overview"
         ? ""
         : btn("snapshot:" + board, "Grafana · 7 дней")) +
       "</div>" +
@@ -535,7 +533,10 @@ async function storage(){
     const archive=d.sizes.demo_history;
     const rows=Object.entries(d.sizes).map(([k,v])=>({name:k,rowCount:v.rows,raw:volume(v.raw),disk:volume(v.disk)}));
     labels.rowCount="Строк"; labels.raw="Без сжатия"; labels.disk="На диске";
-    target.innerHTML='<section><h2>Объём ClickHouse</h2>'+table(rows)+'</section>'+
+    target.innerHTML=(d.generate?'<section><h2>Продажи для аналитики</h2><p>В таблице продаж: '+(d.sizes.fact_sales?.rows||0).toLocaleString("ru-RU")+' строк. Обзор показывает только выбранные даты.</p>'+
+      (d.demo_count?'<p>Добавлено учебных заказов: '+d.demo_count.toLocaleString("ru-RU")+'. Витрины обновляются каждые 30 секунд.</p>':
+      d.demo_count===0?btn("salesdemo","Добавить 100 000 продаж","primary"):'<p>Генерация продаж доступна только в чистой демобазе Lite.</p>')+'</section>':"")+
+      '<section><h2>Объём ClickHouse</h2>'+table(rows)+'</section>'+
       '<section><h2>Синтетическая история продаж</h2><p>Отдельный учебный набор за 2023–2024 годы. В показатели магазинов не входит.</p>'+
       '<p id="progress">'+(archive?archive.rows.toLocaleString("ru-RU")+" заказов · "+volume(archive.raw)+" без сжатия · "+volume(archive.disk)+" на диске":"История пока не создана")+'</p>'+
       (d.generate && (!archive || archive.raw<d.target)?btn("generate","Создать до 1 ГиБ без сжатия","primary"):"")+
@@ -569,8 +570,8 @@ async function snapshot(key) {
   panel.id = "snapshot";
   panel.tabIndex = -1;
   panel.textContent = "Подготовка снимка Grafana…";
-  if(page==="tech")box.append(panel);else box.prepend(panel);
-  if(page!=="tech")panel.focus();
+  box.prepend(panel);
+  panel.focus();
   let blob;
   try {
     blob = await api("dashboards/" + key + "/snapshot");
@@ -654,6 +655,12 @@ root.onclick = (e) => {
         return download();
       case "print":
         return window.print();
+      case "salesdemo":
+        if(confirm("Добавить 100 000 учебных заказов за последние 7 дней в отчёты демо-магазина? Эта операция выполняется один раз.")){
+          await api("history/sales",{});
+          if(page==="profile") await storage();
+        }
+        return;
       case "generate":return generate();
       case "snapshot":
         return snapshot(arg);
