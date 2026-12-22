@@ -7,3 +7,5 @@ email-validator==2.2.0
 clickhouse-connect==0.8.11
 prometheus-client==0.21.1
 tzdata==2024.2
+
+httpx==0.28.1

@@ -14,6 +14,18 @@ with httpx.Client(base_url=url, timeout=60) as client:
     login = client.post("/api/auth/login", json={"email": email, "password": password})
     token = login.raise_for_status().json()["access_token"]
     client.headers["Authorization"] = "Bearer " + token
+    import json
+    from decimal import Decimal
+    from pathlib import Path
+    expected = json.loads(Path("reports/orders.json").read_text())
+    for _ in range(90):
+        data = client.get("/api/analytics/overview?shop_ids=1").raise_for_status().json()
+        if data["kpis"]["orders"] == expected["orders"]:
+            break
+        time.sleep(4)
+    assert data["kpis"]["orders"] == expected["orders"], data
+    assert Decimal(str(data["kpis"]["revenue"])) == Decimal(expected["revenue"]), data
+    print("Verified order count and revenue after duplicate delivery", data["kpis"])
     exercise(url, email, password)
     boards = client.get("/api/dashboards").raise_for_status().json()
     assert len(boards) == 3

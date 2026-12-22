@@ -238,8 +238,8 @@ services:
       PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL?not set in .env}
       PORTAL_CORS_ORIGINS: ${PORTAL_CORS_ORIGINS?not set in .env}
       INTERNAL_GRAFANA: http://grafana:${GRAFANA_PORT}
-      SNAPSHOT_USER: ${GRAFANA_ADMIN_USER}
-      SNAPSHOT_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      SNAPSHOT_USER: portal-render
+      SNAPSHOT_PASSWORD: ${GRAFANA_VIEWER_PASSWORD:?set viewer password}
       GRAFANA_PUBLIC_URL: ${GRAFANA_PUBLIC_URL?not set in .env}
       INGEST_PUBLIC_URL: ${INGEST_PUBLIC_URL?not set in .env}
     ports: ["${PORTAL_PUBLISH_PORT?not set in .env}:${PORTAL_PORT?not set in .env}"]
@@ -247,6 +247,7 @@ services:
       postgres: {condition: service_healthy}
       clickhouse: {condition: service_healthy}
       mailpit: {condition: service_started}
+      viewer-init: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${PORTAL_PORT?not set in .env}/health', timeout=3)"]
       interval: 5s
@@ -305,6 +306,19 @@ services:
       airflow-init: {condition: service_completed_successfully}
 
   # ----------------------------------------------------------------- Grafana
+  viewer-init:
+    build: ./portal_api
+    command: ["python", "/viewer.py"]
+    volumes:
+      - ./grafana/viewer.py:/viewer.py:ro
+    environment:
+      INTERNAL_GRAFANA: http://grafana:${GRAFANA_PORT}
+      ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      VIEWER_PASSWORD: ${GRAFANA_VIEWER_PASSWORD:?set viewer password}
+    depends_on:
+      grafana: {condition: service_started}
+
   renderer:
     image: grafana/grafana-image-renderer:3.12.6
     environment:
